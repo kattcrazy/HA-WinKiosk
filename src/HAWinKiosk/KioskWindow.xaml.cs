@@ -15,6 +15,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HAWinKiosk.Camera;
 using HAWinKiosk.Mqtt;
+using HAWinKiosk.Mqtt.Commands;
 using HAWinKiosk.Mqtt.Models;
 using HAWinKiosk.Settings;
 using Microsoft.Web.WebView2.Core;
@@ -1793,7 +1794,25 @@ public partial class KioskWindow : Window, IKioskHostActions
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
+        var previousBrightness = _settings.ScreenBrightness.DefaultPercent;
         ApplyFormToSettings();
+
+        if (_settings.ScreenBrightness.DefaultPercent != previousBrightness)
+        {
+            try
+            {
+                _settings.ScreenBrightness.DefaultPercent =
+                    ScreenBrightnessCommand.Execute(_settings.ScreenBrightness.DefaultPercent);
+            }
+            catch (InvalidOperationException ex)
+            {
+                _settings.ScreenBrightness.DefaultPercent = previousBrightness;
+                System.Windows.MessageBox.Show(this, ex.Message, "Screen brightness",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+
+            DefaultBrightnessSlider.Value = _settings.ScreenBrightness.DefaultPercent;
+        }
 
         ApplySettingsUiTheme();
 

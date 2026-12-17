@@ -33,7 +33,7 @@ public static class ScreenBrightnessCommand
             }
 
             throw new InvalidOperationException(
-                $"Brightness could not be changed and verified for {monitorId ?? _defaultNativeMonitor ?? "the default display"}.");
+                $"Could not verify the brightness change for {monitorId ?? _defaultNativeMonitor ?? "the default display"}.");
         }
     }
 
@@ -111,21 +111,35 @@ public static class ScreenBrightnessCommand
                         StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    var result = mo.InvokeMethod("WmiSetBrightness", new object[] { 1u, target.Value });
-                    if (result is not uint status || status != 0)
-                        return false;
+                    using var parameters = mo.GetMethodParameters("WmiSetBrightness");
+                    parameters["Timeout"] = 1u;
+                    parameters["Brightness"] = target.Value;
+                    using var result = mo.InvokeMethod("WmiSetBrightness", parameters, null);
+                    var status = result?["ReturnValue"];
+                    if (!Equals(status, 0u))
+                        Trace.TraceWarning($"Brightness WMI write for {panel.InstanceName} returned {status ?? "no status"}. Checking the panel.");
 
-                    for (var attempt = 0; attempt < 5; attempt++)
+                    // Some panels settle at a nearby level. Require two consecutive
+                    // matching reads at the end of the polling window in that case.
+                    var stableReads = 0;
+                    for (var attempt = 0; attempt < 8; attempt++)
                     {
                         Thread.Sleep(250);
-                        if (TryReadWmiBrightness(panel.InstanceName, out var observed))
+                        if (!TryReadWmiBrightness(panel.InstanceName, out var observed))
                         {
-                            actual = observed.Current;
-                            if (actual == target.Value)
-                                return true;
+                            stableReads = 0;
+                            continue;
                         }
+
+                        stableReads = observed.Current == actual ? stableReads + 1 : 1;
+                        actual = observed.Current;
+                        if (actual == target.Value)
+                            return true;
                     }
-                    return false;
+
+                    return stableReads >= 2 &&
+                        Math.Sign(actual - panel.Current) == Math.Sign(target.Value - panel.Current) &&
+                        (percent == 0 || actual > 0);
                 }
             }
         }
