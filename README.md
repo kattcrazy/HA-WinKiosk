@@ -71,6 +71,13 @@ With MQTT configured, the app publishes MQTT payloads that show up in Integratio
 | Monitor brightness | Number | Brightness % (1-100 by default; 0-100 when `Allow 0% brightness` is on)|
 | Page zoom | Number | WebView page zoom % (25-225, default 100) |
 
+To set an individual DDC/CI monitor, publish a non-retained percentage to
+`<prefix>/command/<device_id>/monitor_brightness_display2_1/set`. Read its brightness at
+`<prefix>/number/<device_id>_monitor_brightness_display2_1/state`. The suffix uses the Windows
+display device name (`DISPLAY2` in this example) and a one-based physical monitor index
+(typically `1`). Subscribe to `<prefix>/number/+/state` to see which suffixes the kiosk
+publishes, and check them after changing your display configuration.
+
 When the command Navigate is enabled in Settings, the kiosk listens on `{discoveryPrefix}/{device}/nav` (payload = HA path).
 
 ```yaml
