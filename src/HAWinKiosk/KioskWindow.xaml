@@ -434,30 +434,13 @@
                                         <ComboBoxItem Content="Dark" Tag="dark"/>
                                     </ComboBox>
 
-                                    <TextBlock Text="Brightness (%)" Style="{StaticResource SettingsItemLabel}"/>
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Slider x:Name="DefaultBrightnessSlider"
-                                                Grid.Column="0"
-                                                Style="{StaticResource SettingsSlider}"
-                                                Minimum="0"
-                                                Maximum="100"
-                                                TickFrequency="1"
-                                                IsSnapToTickEnabled="True"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,10,0"
-                                                ValueChanged="DefaultBrightnessSlider_ValueChanged"/>
-                                        <TextBlock x:Name="DefaultBrightnessValueText"
-                                                   Grid.Column="1"
-                                                   Width="40"
-                                                   TextAlignment="Right"
-                                                   VerticalAlignment="Center"
-                                                   Style="{StaticResource SettingsItemLabel}"
-                                                   Text="100"/>
-                                    </Grid>
+                                    <TextBlock Text="Monitor brightness" Style="{StaticResource SettingsItemLabel}"/>
+                                    <StackPanel x:Name="MonitorBrightnessHost" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="MonitorBrightnessEmptyText"
+                                               Text="No controllable monitors detected."
+                                               Style="{StaticResource SettingsHintText}"
+                                               Margin="0,0,0,10"
+                                               Visibility="Collapsed"/>
                                     <Grid Margin="0,0,0,12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>

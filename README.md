@@ -68,15 +68,8 @@ With MQTT configured, the app publishes MQTT payloads that show up in Integratio
 | Monitor state | Binary sensor | Whether the display is on (`on`/`off`). Tracks Windows display power (including display timeout) and MQTT monitor sleep/wake; published on the normal sensor interval (~30s). |
 | Current URL | Sensor | WebView address currently shown in the kiosk |
 | Release info | Sensor | App version and breaking changes (always published) |
-| Monitor brightness | Number | Brightness % (1-100 by default; 0-100 when `Allow 0% brightness` is on)|
+| Display N / Built-in display | Number | One brightness entity per controllable monitor (1-100 by default; 0-100 when `Allow 0% brightness` is on). `Built-in display` is used for WMI laptop panels; external DDC/CI monitors appear as `Display 1`, `Display 2`, …. Discovered automatically; state refreshes on the normal sensor update interval (~30s). Replaces the old single Monitor brightness entity.|
 | Page zoom | Number | WebView page zoom % (25-225, default 100) |
-
-To set an individual DDC/CI monitor, publish a non-retained percentage to
-`<prefix>/command/<device_id>/monitor_brightness_display2_1/set`. Read its brightness at
-`<prefix>/number/<device_id>_monitor_brightness_display2_1/state`. The suffix uses the Windows
-display device name (`DISPLAY2` in this example) and a one-based physical monitor index
-(typically `1`). Subscribe to `<prefix>/number/+/state` to see which suffixes the kiosk
-publishes, and check them after changing your display configuration.
 
 When the command Navigate is enabled in Settings, the kiosk listens on `{discoveryPrefix}/{device}/nav` (payload = HA path).
 
@@ -224,7 +217,6 @@ config:
   inputDeviceId: ""
   cameraDeviceId: ""
   volumePercent: 100
-  brightnessPercent: 100
   allowZeroBrightness: false
   zoomPercent: 100
   autoStartEnabled: true

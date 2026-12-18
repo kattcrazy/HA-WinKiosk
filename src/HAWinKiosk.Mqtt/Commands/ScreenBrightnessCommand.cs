@@ -1,62 +1,82 @@
 using System.Diagnostics;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace HAWinKiosk.Mqtt.Commands;
 
 public static class ScreenBrightnessCommand
 {
+    public const string BuiltinMonitorId = "builtin";
+
     private static readonly object BrightnessLock = new();
-    private static string? _defaultNativeMonitor;
     private readonly record struct WmiBrightness(string InstanceName, int Current, byte[] Levels);
 
-    public static int Execute(int percent) => Execute(percent, null);
+    public readonly record struct MonitorInfo(string Id, string Name, int Percent);
 
-    internal static int Execute(int percent, string? monitorId)
+    /// <summary>
+    /// Controllable monitors for Settings and HA.
+    /// When WMI works, that panel is "Built-in display" and only DDC/CI (VCP) externals are listed
+    /// so the same laptop LCD is not duplicated via DXVA2.
+    /// </summary>
+    public static List<MonitorInfo> ListMonitors()
     {
+        lock (BrightnessLock)
+        {
+            var list = new List<MonitorInfo>();
+            var hasWmi = TryReadWmiBrightness(null, out var wmi);
+            if (hasWmi)
+                list.Add(new MonitorInfo(BuiltinMonitorId, "Built-in display", wmi.Current));
+
+            // With WMI, skip high-level-only DXVA2 hits (usually the same built-in panel).
+            foreach (var reading in MonitorBrightnessNative.ReadMonitors(vcpOnly: hasWmi))
+                list.Add(new MonitorInfo(reading.Id, DisplayName(reading.Id, reading.Description), reading.Percent));
+
+            return list;
+        }
+    }
+
+    public static int Execute(string monitorId, int percent)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId))
+            throw new ArgumentException("Monitor id is required.", nameof(monitorId));
+
         percent = Math.Clamp(percent, 0, 100);
         lock (BrightnessLock)
         {
-            if (monitorId == null && _defaultNativeMonitor == null && TryReadWmiBrightness(null, out var wmi))
+            if (string.Equals(monitorId, BuiltinMonitorId, StringComparison.OrdinalIgnoreCase))
             {
-                if (TrySetWmiBrightness(wmi, percent, out var actual))
-                    return actual;
-
-                Trace.TraceWarning($"Brightness WMI write for {wmi.InstanceName} could not be verified. Trying DXVA2.");
+                if (!TryReadWmiBrightness(null, out var wmi))
+                    throw new InvalidOperationException("Built-in display brightness is not available.");
+                if (!TrySetWmiBrightness(wmi, percent, out var actual))
+                    throw new InvalidOperationException("Could not verify the brightness change for the built-in display.");
+                return actual;
             }
 
-            if (MonitorBrightnessNative.TryControl(monitorId ?? _defaultNativeMonitor, percent, out var reading))
-            {
-                if (monitorId == null)
-                    _defaultNativeMonitor = reading.Id;
+            if (MonitorBrightnessNative.TryControl(monitorId, percent, out var reading))
                 return reading.Percent;
-            }
 
-            throw new InvalidOperationException(
-                $"Could not verify the brightness change for {monitorId ?? _defaultNativeMonitor ?? "the default display"}.");
+            throw new InvalidOperationException($"Could not verify the brightness change for {monitorId}.");
         }
     }
 
-    public static bool TryGetCurrentBrightness(out int percent)
+    internal static string DisplayName(string id, string? description)
     {
-        lock (BrightnessLock)
+        if (string.Equals(id, BuiltinMonitorId, StringComparison.OrdinalIgnoreCase))
+            return "Built-in display";
+
+        var match = Regex.Match(id, @"^display(\d+)_(\d+)$", RegexOptions.IgnoreCase);
+        if (match.Success)
         {
-            if (_defaultNativeMonitor == null && TryReadWmiBrightness(null, out var wmi))
-            {
-                percent = wmi.Current;
-                return true;
-            }
-
-            var success = MonitorBrightnessNative.TryControl(_defaultNativeMonitor, null, out var reading);
-            percent = reading.Percent;
-            return success;
+            var display = match.Groups[1].Value;
+            var index = match.Groups[2].Value;
+            return index == "1" ? $"Display {display}" : $"Display {display} ({index})";
         }
-    }
 
-    internal static List<MonitorBrightnessNative.Reading> ReadPhysicalMonitors()
-    {
-        lock (BrightnessLock)
-            return MonitorBrightnessNative.ReadMonitors();
+        if (!string.IsNullOrWhiteSpace(description))
+            return description.Trim();
+
+        return id;
     }
 
     private static bool TryReadWmiBrightness(string? instance, out WmiBrightness brightness)

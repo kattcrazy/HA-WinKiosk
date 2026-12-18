@@ -60,12 +60,19 @@ internal static class MonitorBrightnessNative
     [DllImport("dxva2.dll", SetLastError = true)]
     private static extern bool SetMonitorBrightness(IntPtr monitor, uint value);
 
-    internal static List<Reading> ReadMonitors()
+    /// <param name="vcpOnly">
+    /// When true, only include monitors that answer DDC/CI VCP 0x10 (typical external panels).
+    /// Used to avoid listing the same built-in panel twice when WMI already covers it.
+    /// </param>
+    internal static List<Reading> ReadMonitors(bool vcpOnly = false)
     {
         var readings = new List<Reading>();
         VisitMonitors(null, (id, monitor) =>
         {
-            if (TryReadBrightness(monitor, id, out var range))
+            var ok = vcpOnly
+                ? TryRead(monitor.Handle, id, true, out var range)
+                : TryReadBrightness(monitor, id, out range);
+            if (ok)
                 readings.Add(new Reading(id, monitor.Description, BrightnessMath.ToPercent(range.Current, range.Maximum)));
             return false;
         });
@@ -106,8 +113,9 @@ internal static class MonitorBrightnessNative
             if (success)
                 result = new Reading(id, monitor.Description, observed);
 
-            // Once a readable monitor has been selected, keep every write on that physical handle.
-            return true;
+            // Stop only when the write verified. A readable-but-failed panel must not
+            // block other monitors when no specific id was requested.
+            return success;
         });
         reading = result;
         return success;

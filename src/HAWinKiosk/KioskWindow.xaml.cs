@@ -45,6 +45,7 @@ public partial class KioskWindow : Window, IKioskHostActions
     private bool _audioUiPopulating;
     private string? _gestureDocumentScriptId;
     private bool _mainNavigationSucceeded = true;
+    private readonly List<(string Id, SettingsSliderRow Row, int LoadedPercent)> _monitorBrightnessRows = [];
 
     public KioskWindow(bool showSettingsFirst = false, bool previewWebViewError = false)
     {
@@ -799,10 +800,8 @@ public partial class KioskWindow : Window, IKioskHostActions
         GestureQuadTapMqttTopicBox.Text = _settings.Kiosk.Gestures.QuadrupleTapMqttTopic ?? "";
         GestureQuintTapMqttTopicBox.Text = _settings.Kiosk.Gestures.QuintupleTapMqttTopic ?? "";
 
-        DefaultBrightnessSlider.Value = Math.Clamp(_settings.ScreenBrightness.DefaultPercent, 0, 100);
         AllowZeroBrightnessToggle.IsChecked = _settings.ScreenBrightness.AllowZeroBrightness;
-        ApplyBrightnessSliderMinimum();
-        DefaultBrightnessValueText.Text = $"{(int)Math.Round(DefaultBrightnessSlider.Value)}";
+        PopulateMonitorBrightnessSliders();
         PageZoomSlider.Value = KioskConfig.ClampZoomPercent(_settings.Kiosk.ZoomPercent);
         PageZoomValueText.Text = $"{(int)Math.Round(PageZoomSlider.Value)}";
 
@@ -891,12 +890,54 @@ public partial class KioskWindow : Window, IKioskHostActions
         ApplySettingsUiTheme();
     }
 
+    private void PopulateMonitorBrightnessSliders()
+    {
+        MonitorBrightnessHost.Children.Clear();
+        _monitorBrightnessRows.Clear();
+
+        List<ScreenBrightnessCommand.MonitorInfo> monitors;
+        try
+        {
+            monitors = ScreenBrightnessCommand.ListMonitors();
+        }
+        catch
+        {
+            monitors = [];
+        }
+
+        var allowZero = AllowZeroBrightnessToggle.IsChecked == true;
+        var min = allowZero ? 0 : 1;
+        foreach (var monitor in monitors)
+        {
+            var value = Math.Clamp(monitor.Percent, min, 100);
+            if (!allowZero && value < 1)
+                value = 1;
+
+            var row = new SettingsSliderRow
+            {
+                Label = $"{monitor.Name} (%)",
+                Minimum = min,
+                Maximum = 100,
+                Value = value
+            };
+            MonitorBrightnessHost.Children.Add(row);
+            _monitorBrightnessRows.Add((monitor.Id, row, value));
+        }
+
+        MonitorBrightnessEmptyText.Visibility =
+            _monitorBrightnessRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ApplyBrightnessSliderMinimum()
     {
         var allowZero = AllowZeroBrightnessToggle.IsChecked == true;
-        DefaultBrightnessSlider.Minimum = allowZero ? 0 : 1;
-        if (!allowZero && DefaultBrightnessSlider.Value < 1)
-            DefaultBrightnessSlider.Value = 1;
+        var min = allowZero ? 0 : 1;
+        foreach (var (_, row, _) in _monitorBrightnessRows)
+        {
+            row.Minimum = min;
+            if (!allowZero && row.Value < 1)
+                row.Value = 1;
+        }
     }
 
     private void AllowZeroBrightnessToggle_Changed(object sender, RoutedEventArgs e)
@@ -1144,12 +1185,6 @@ public partial class KioskWindow : Window, IKioskHostActions
     private void ThemeModeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         ApplySettingsUiTheme();
-    }
-
-    private void DefaultBrightnessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (DefaultBrightnessValueText != null)
-            DefaultBrightnessValueText.Text = ((int)Math.Round(e.NewValue)).ToString(CultureInfo.InvariantCulture);
     }
 
     private void PageZoomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1794,24 +1829,57 @@ public partial class KioskWindow : Window, IKioskHostActions
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        var previousBrightness = _settings.ScreenBrightness.DefaultPercent;
         ApplyFormToSettings();
 
-        if (_settings.ScreenBrightness.DefaultPercent != previousBrightness)
+        var brightnessChanges = _monitorBrightnessRows
+            .Select(r => (r.Id, Requested: Math.Clamp((int)Math.Round(r.Row.Value), 0, 100), r.LoadedPercent, r.Row))
+            .Where(r => r.Requested != r.LoadedPercent)
+            .ToList();
+        if (brightnessChanges.Count > 0)
         {
-            try
+            var allowZero = _settings.ScreenBrightness.AllowZeroBrightness;
+            var results = await Task.Run(() =>
             {
-                _settings.ScreenBrightness.DefaultPercent =
-                    ScreenBrightnessCommand.Execute(_settings.ScreenBrightness.DefaultPercent);
-            }
-            catch (InvalidOperationException ex)
+                var applied = new List<(string Id, int Percent, string? Error)>();
+                foreach (var change in brightnessChanges)
+                {
+                    var pct = change.Requested;
+                    if (!allowZero && pct < 1)
+                        pct = 1;
+                    try
+                    {
+                        applied.Add((change.Id, ScreenBrightnessCommand.Execute(change.Id, pct), null));
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                    {
+                        applied.Add((change.Id, change.LoadedPercent, ex.Message));
+                    }
+                }
+
+                return applied;
+            });
+
+            var errors = new List<string>();
+            foreach (var result in results)
             {
-                _settings.ScreenBrightness.DefaultPercent = previousBrightness;
-                System.Windows.MessageBox.Show(this, ex.Message, "Screen brightness",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                for (var i = 0; i < _monitorBrightnessRows.Count; i++)
+                {
+                    if (_monitorBrightnessRows[i].Id != result.Id)
+                        continue;
+                    var row = _monitorBrightnessRows[i].Row;
+                    row.Value = result.Percent;
+                    _monitorBrightnessRows[i] = (result.Id, row, result.Percent);
+                    if (result.Error != null)
+                        errors.Add($"{row.Label}: {result.Error}");
+                    break;
+                }
             }
 
-            DefaultBrightnessSlider.Value = _settings.ScreenBrightness.DefaultPercent;
+            if (errors.Count > 0)
+            {
+                System.Windows.MessageBox.Show(this, string.Join(Environment.NewLine, errors), "Screen brightness",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         ApplySettingsUiTheme();
@@ -1965,9 +2033,6 @@ public partial class KioskWindow : Window, IKioskHostActions
         _settings.Kiosk.Gestures.QuadrupleTapMqttTopic = string.IsNullOrWhiteSpace(GestureQuadTapMqttTopicBox.Text) ? null : GestureQuadTapMqttTopicBox.Text.Trim();
         _settings.Kiosk.Gestures.QuintupleTapMqttTopic = string.IsNullOrWhiteSpace(GestureQuintTapMqttTopicBox.Text) ? null : GestureQuintTapMqttTopicBox.Text.Trim();
 
-        _settings.ScreenBrightness.DefaultPercent = Math.Clamp((int)Math.Round(DefaultBrightnessSlider.Value), 0, 100);
-        if (AllowZeroBrightnessToggle.IsChecked != true && _settings.ScreenBrightness.DefaultPercent < 1)
-            _settings.ScreenBrightness.DefaultPercent = 1;
         _settings.ScreenBrightness.AllowZeroBrightness = AllowZeroBrightnessToggle.IsChecked == true;
         _settings.Kiosk.ZoomPercent = KioskConfig.ClampZoomPercent((int)Math.Round(PageZoomSlider.Value));
         _settings.AudioOutput.VolumePercent = Math.Clamp((int)Math.Round(VolumePercentSlider.Value), 0, 100);

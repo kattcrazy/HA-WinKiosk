@@ -134,9 +134,6 @@ public static class SettingsManager
         var migratedPs = MigrateAndNormalizePowerShellCommands(s.Commands);
         NormalizeCustomButton(s.Kiosk);
 
-        if (!s.ScreenBrightness.AllowZeroBrightness && s.ScreenBrightness.DefaultPercent < 1)
-            s.ScreenBrightness.DefaultPercent = 1;
-
         s.Kiosk.ZoomPercent = KioskConfig.ClampZoomPercent(s.Kiosk.ZoomPercent);
 
         s.Mqtt.DeviceName = MqttDiscovery.NormalizeDeviceDisplayName(s.Mqtt.DeviceName);

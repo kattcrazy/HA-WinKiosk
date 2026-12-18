@@ -84,10 +84,6 @@ public sealed class ConfigSectionV2
     [YamlMember(Alias = "volumePercent")]
     public int VolumePercent { get; set; } = 100;
 
-    /// <summary>Screen brightness at startup; replaces <c>screenBrightness.defaultPercent</c>.</summary>
-    [YamlMember(Alias = "brightnessPercent")]
-    public int BrightnessPercent { get; set; } = 100;
-
     /// <summary>WebView page zoom percent (25-225). Default 100.</summary>
     [YamlMember(Alias = "zoomPercent")]
     public int ZoomPercent { get; set; } = 100;
@@ -159,7 +155,6 @@ public static class SettingsYamlConversion
 
         s.AudioOutput.PlaybackDeviceId = c.PlaybackDeviceId ?? "";
         s.AudioOutput.VolumePercent = c.VolumePercent;
-        s.ScreenBrightness.DefaultPercent = c.BrightnessPercent;
         s.ScreenBrightness.AllowZeroBrightness = c.AllowZeroBrightness;
         s.Kiosk.ZoomPercent = c.ZoomPercent;
         s.AutoStart.Enabled = c.AutoStartEnabled;
@@ -206,7 +201,6 @@ public static class SettingsYamlConversion
                 EnableMic = s.Kiosk.EnableMic,
                 CameraDeviceId = s.Kiosk.CameraDeviceId ?? "",
                 VolumePercent = s.AudioOutput.VolumePercent,
-                BrightnessPercent = s.ScreenBrightness.DefaultPercent,
                 AllowZeroBrightness = s.ScreenBrightness.AllowZeroBrightness,
                 ZoomPercent = s.Kiosk.ZoomPercent,
                 AutoStartEnabled = s.AutoStart.Enabled

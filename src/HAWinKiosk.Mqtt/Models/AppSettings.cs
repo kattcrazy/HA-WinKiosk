@@ -335,10 +335,7 @@ public class CustomButtonConfig
 
 public class ScreenBrightnessConfig
 {
-    [YamlMember(Alias = "defaultPercent")]
-    public int DefaultPercent { get; set; } = 100;
-
-    /// <summary>When false (default), brightness slider and HA MQTT number entity minimum is 1%.</summary>
+    /// <summary>When false (default), brightness sliders and HA MQTT number entity minimum is 1%.</summary>
     [YamlMember(Alias = "allowZeroBrightness")]
     public bool AllowZeroBrightness { get; set; }
 }
