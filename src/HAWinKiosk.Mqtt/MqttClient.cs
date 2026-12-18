@@ -368,7 +368,17 @@ public class MqttClientService : IDisposable
         await _client.PublishAsync(new MqttApplicationMessageBuilder().WithTopic(topic).WithPayload(payload).WithRetainFlag().Build(), ct);
         // Full discovery pass (connect / settings restart): always re-publish brightness configs.
         _lastBrightnessDiscoveryKey = null;
-        await PublishMonitorBrightnessDiscoveryAsync(ct);
+        List<ScreenBrightnessCommand.MonitorInfo> monitors = [];
+        try
+        {
+            monitors = ScreenBrightnessCommand.ListMonitors();
+        }
+        catch (Exception ex)
+        {
+            Error?.Invoke(this, ex);
+        }
+
+        await PublishMonitorBrightnessDiscoveryAsync(monitors, ct);
     }
 
     private async Task PublishPersistedSettingsStatesAsync(CancellationToken ct)
@@ -380,6 +390,10 @@ public class MqttClientService : IDisposable
             KioskConfig.ClampZoomPercent(_settings.Kiosk.ZoomPercent).ToString(CultureInfo.InvariantCulture), ct);
     }
 
+    /// <summary>Immediate brightness state/discovery publish (e.g. after Settings Save).</summary>
+    public Task RequestBrightnessStatePublishAsync(CancellationToken ct = default) =>
+        PublishMonitorBrightnessStateAsync(ct);
+
     private async Task PublishMonitorBrightnessStateAsync(CancellationToken ct)
     {
         // Home Assistant MQTT number's reset payload is "None". Do not report a value
@@ -388,8 +402,21 @@ public class MqttClientService : IDisposable
         await _brightnessPublishGate.WaitAsync(ct);
         try
         {
-            await PublishMonitorBrightnessDiscoveryAsync(ct);
-            await PublishPhysicalBrightnessStatesAsync(ct);
+            List<ScreenBrightnessCommand.MonitorInfo> monitors = [];
+            if (MonitorPowerTracker.GetState() == "on")
+            {
+                try
+                {
+                    monitors = ScreenBrightnessCommand.ListMonitors();
+                }
+                catch (Exception ex)
+                {
+                    Error?.Invoke(this, ex);
+                }
+            }
+
+            await PublishMonitorBrightnessDiscoveryAsync(monitors, ct);
+            await PublishPhysicalBrightnessStatesAsync(monitors, ct);
         }
         finally
         {
@@ -397,24 +424,10 @@ public class MqttClientService : IDisposable
         }
     }
 
-    private async Task PublishMonitorBrightnessDiscoveryAsync(CancellationToken ct)
+    private async Task PublishMonitorBrightnessDiscoveryAsync(
+        IReadOnlyList<ScreenBrightnessCommand.MonitorInfo> monitors, CancellationToken ct)
     {
         if (_client == null || !_client.IsConnected) return;
-
-        List<ScreenBrightnessCommand.MonitorInfo> monitors;
-        try
-        {
-            monitors = ScreenBrightnessCommand.ListMonitors();
-        }
-        catch (Exception ex)
-        {
-            Error?.Invoke(this, ex);
-            monitors = [];
-        }
-
-        // Sleeping displays still keep their entities; only clear when a monitor is gone.
-        if (monitors.Count == 0)
-            return;
 
         var min = _settings.ScreenBrightness.AllowZeroBrightness ? 0 : 1;
         var activeSlugs = new HashSet<string>(StringComparer.Ordinal);
@@ -426,6 +439,7 @@ public class MqttClientService : IDisposable
             nameBySlug[slug] = monitor.Name;
         }
 
+        // Empty list still clears retained configs (all monitors gone). Sleep uses power tracker + None states.
         var discoveryKey = string.Join(",", activeSlugs.OrderBy(s => s, StringComparer.Ordinal))
             + $"|min={min}|"
             + string.Join(",", nameBySlug.OrderBy(kv => kv.Key, StringComparer.Ordinal)
@@ -455,26 +469,12 @@ public class MqttClientService : IDisposable
         _lastBrightnessDiscoveryKey = discoveryKey;
     }
 
-    private async Task PublishPhysicalBrightnessStatesAsync(CancellationToken ct)
+    private async Task PublishPhysicalBrightnessStatesAsync(
+        IReadOnlyList<ScreenBrightnessCommand.MonitorInfo> monitors, CancellationToken ct)
     {
-        Dictionary<string, ScreenBrightnessCommand.MonitorInfo> readings;
-        if (MonitorPowerTracker.GetState() == "on")
-        {
-            try
-            {
-                readings = ScreenBrightnessCommand.ListMonitors()
-                    .ToDictionary(m => PhysicalBrightnessPrefix + m.Id, StringComparer.Ordinal);
-            }
-            catch (Exception ex)
-            {
-                Error?.Invoke(this, ex);
-                readings = new Dictionary<string, ScreenBrightnessCommand.MonitorInfo>(StringComparer.Ordinal);
-            }
-        }
-        else
-        {
-            readings = new Dictionary<string, ScreenBrightnessCommand.MonitorInfo>(StringComparer.Ordinal);
-        }
+        var readings = MonitorPowerTracker.GetState() == "on"
+            ? monitors.ToDictionary(m => PhysicalBrightnessPrefix + m.Id, StringComparer.Ordinal)
+            : new Dictionary<string, ScreenBrightnessCommand.MonitorInfo>(StringComparer.Ordinal);
 
         var slugs = LoadCachedBrightnessSlugs();
         slugs.UnionWith(readings.Keys);
@@ -514,6 +514,14 @@ public class MqttClientService : IDisposable
             }
 
             await PublishNumberStateAsync(slug, value, ct);
+            try
+            {
+                _host?.NotifySettingsChangedFromMqtt();
+            }
+            catch (Exception ex)
+            {
+                Error?.Invoke(this, ex);
+            }
         }
         finally
         {
@@ -856,9 +864,9 @@ public class MqttClientService : IDisposable
             var slug = parts[^2].ToLowerInvariant();
             if (slug.StartsWith(PhysicalBrightnessPrefix, StringComparison.Ordinal))
             {
-                if (!e.ApplicationMessage.Retain &&
-                    int.TryParse(payload, NumberStyles.Integer, CultureInfo.InvariantCulture, out var percent))
-                    await HandlePhysicalBrightnessAsync(slug, percent, CancellationToken.None);
+                if (!e.ApplicationMessage.Retain
+                    && double.TryParse(payload, NumberStyles.Float, CultureInfo.InvariantCulture, out var rawPercent))
+                    await HandlePhysicalBrightnessAsync(slug, (int)Math.Round(rawPercent), CancellationToken.None);
                 return;
             }
 
@@ -1022,6 +1030,15 @@ public class MqttClientService : IDisposable
         try
         {
             _reconnectGate.Dispose();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        try
+        {
+            _brightnessPublishGate.Dispose();
         }
         catch
         {

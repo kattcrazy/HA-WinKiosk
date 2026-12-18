@@ -13,6 +13,10 @@ namespace HAWinKiosk.Mqtt;
 public static class SensorReader
 {
     private static PerformanceCounter? _cpuCounter;
+    private static bool _cpuCounterPrimed;
+    private static string? _updatesPendingCached;
+    private static DateTime _updatesPendingCachedUtc;
+    private static readonly TimeSpan UpdatesPendingCacheTtl = TimeSpan.FromMinutes(15);
 
     private static void EnsureCpuCounter()
     {
@@ -21,10 +25,12 @@ public static class SensorReader
         {
             _cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
             _cpuCounter.NextValue();
+            _cpuCounterPrimed = true;
         }
         catch
         {
             _cpuCounter = null;
+            _cpuCounterPrimed = false;
         }
     }
 
@@ -65,7 +71,14 @@ public static class SensorReader
         {
             EnsureCpuCounter();
             if (_cpuCounter == null) return "unavailable";
-            Thread.Sleep(150);
+            // First sample after create is already primed in EnsureCpuCounter; later ticks skip Sleep.
+            if (!_cpuCounterPrimed)
+            {
+                _cpuCounter.NextValue();
+                Thread.Sleep(150);
+                _cpuCounterPrimed = true;
+            }
+
             var v = _cpuCounter.NextValue();
             return Math.Clamp((int)Math.Round(v), 0, 100).ToString();
         }
@@ -175,6 +188,10 @@ public static class SensorReader
 
     public static string? UpdatesPendingCount()
     {
+        if (_updatesPendingCached != null
+            && DateTime.UtcNow - _updatesPendingCachedUtc < UpdatesPendingCacheTtl)
+            return _updatesPendingCached;
+
         try
         {
             var t = Type.GetTypeFromProgID("Microsoft.Update.Session");
@@ -182,11 +199,16 @@ public static class SensorReader
             dynamic session = Activator.CreateInstance(t)!;
             dynamic searcher = session.CreateUpdateSearcher();
             dynamic result = searcher.Search("IsInstalled=0 and IsHidden=0");
-            return ((int)result.Updates.Count).ToString();
+            _updatesPendingCached = ((int)result.Updates.Count).ToString();
+            _updatesPendingCachedUtc = DateTime.UtcNow;
+            return _updatesPendingCached;
         }
         catch
         {
-            return "unavailable";
+            // Cache failures too so a slow/broken Update Agent cannot stall every sensor tick.
+            _updatesPendingCached = "unavailable";
+            _updatesPendingCachedUtc = DateTime.UtcNow;
+            return _updatesPendingCached;
         }
     }
 }

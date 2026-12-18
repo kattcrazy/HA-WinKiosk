@@ -7,7 +7,7 @@ internal static class MonitorBrightnessNative
 {
     private const byte LuminanceVcpCode = 0x10;
 
-    internal readonly record struct Reading(string Id, string Description, int Percent);
+    internal readonly record struct Reading(string Id, string Description, int Percent, bool IsInternal);
     private readonly record struct Range(uint Minimum, uint Current, uint Maximum);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -62,18 +62,25 @@ internal static class MonitorBrightnessNative
 
     /// <param name="vcpOnly">
     /// When true, only include monitors that answer DDC/CI VCP 0x10 (typical external panels).
-    /// Used to avoid listing the same built-in panel twice when WMI already covers it.
     /// </param>
     internal static List<Reading> ReadMonitors(bool vcpOnly = false)
     {
         var readings = new List<Reading>();
-        VisitMonitors(null, (id, monitor) =>
+        var topology = DisplayTopology.Snapshot();
+        VisitMonitors(null, topology, (id, monitor, meta) =>
         {
             var ok = vcpOnly
                 ? TryRead(monitor.Handle, id, true, out var range)
                 : TryReadBrightness(monitor, id, out range);
             if (ok)
-                readings.Add(new Reading(id, monitor.Description, BrightnessMath.ToPercent(range.Current, range.Maximum)));
+            {
+                readings.Add(new Reading(
+                    id,
+                    meta.Description,
+                    BrightnessMath.ToPercent(range.Current, range.Maximum),
+                    meta.IsInternal));
+            }
+
             return false;
         });
         return readings;
@@ -83,45 +90,63 @@ internal static class MonitorBrightnessNative
     {
         Reading result = default;
         var success = false;
-        VisitMonitors(monitorId, (id, monitor) =>
+        var topology = DisplayTopology.Snapshot();
+
+        VisitMonitors(monitorId, topology, (id, monitor, meta) =>
         {
             if (percent == null)
             {
-                if (!TryReadBrightness(monitor, id, out var range))
+                if (!TryReadBrightness(monitor, id, out var readRange))
                     return false;
-                result = new Reading(id, monitor.Description, BrightnessMath.ToPercent(range.Current, range.Maximum));
+                result = new Reading(id, meta.Description, BrightnessMath.ToPercent(readRange.Current, readRange.Maximum), meta.IsInternal);
                 success = true;
                 return true;
             }
 
             var highLevel = TryRead(monitor.Handle, id, false, out var highRange);
-            var observed = 0;
-            var highVerified = highLevel && TryApply(monitor.Handle, id, false, percent.Value, highRange, out observed);
-
-            // Probe luminance directly. Capability strings and flags can omit
-            // features that respond to the actual DDC/CI request.
             var vcp = TryRead(monitor.Handle, id, true, out var vcpRange);
             if (!highLevel && !vcp)
                 return false;
 
-            // Even a successful high-level no-op can disagree with direct luminance.
-            // TryApply uses the VCP readback first and writes only when it differs.
-            success = vcp
-                ? TryApply(monitor.Handle, id, true, percent.Value, vcpRange, out observed)
-                : highVerified;
+            // Prefer VCP when available so a failed VCP verify cannot leave a high-level write unreported.
+            var writeRange = vcp ? vcpRange : highRange;
+            if (!TryWrite(monitor.Handle, id, vcp, percent.Value, writeRange))
+                return false;
 
-            if (success)
-                result = new Reading(id, monitor.Description, observed);
-
-            // Stop only when the write verified. A readable-but-failed panel must not
-            // block other monitors when no specific id was requested.
-            return success;
+            result = new Reading(id, meta.Description, percent.Value, meta.IsInternal);
+            success = true;
+            return true;
         });
+
         reading = result;
         return success;
     }
 
-    private static void VisitMonitors(string? monitorId, Func<string, PhysicalMonitor, bool> visit)
+    /// <summary>Re-read after a write. Call outside long sleeps held under higher locks when possible.</summary>
+    internal static bool TryVerify(string monitorId, int requestedPercent, out Reading reading)
+    {
+        reading = default;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (TryControl(monitorId, null, out var observed)
+                && Math.Abs(observed.Percent - requestedPercent) <= 2)
+            {
+                reading = observed;
+                return true;
+            }
+        }
+
+        if (TryControl(monitorId, null, out reading))
+            return Math.Abs(reading.Percent - requestedPercent) <= 2;
+        return false;
+    }
+
+    private readonly record struct VisitMeta(string Description, bool IsInternal);
+
+    private static void VisitMonitors(
+        string? monitorId,
+        Dictionary<string, DisplayTopology.TargetInfo> topology,
+        Func<string, PhysicalMonitor, VisitMeta, bool> visit)
     {
         var displays = new List<(IntPtr Handle, string Device, bool Primary)>();
         if (!EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (handle, _, _, _) =>
@@ -140,14 +165,12 @@ internal static class MonitorBrightnessNative
 
         foreach (var display in displays.OrderByDescending(d => d.Primary).ThenBy(d => d.Device, StringComparer.Ordinal))
         {
-            // Windows names active desktop displays \\.\DISPLAYn. The physical index also
-            // distinguishes multiple monitors that share one HMONITOR, including cloned displays.
             if (!display.Device.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var device = display.Device[4..].ToLowerInvariant();
-            if (monitorId != null && !monitorId.StartsWith(device + "_", StringComparison.OrdinalIgnoreCase))
-                continue;
+            topology.TryGetValue(device, out var target);
+            var baseId = string.IsNullOrWhiteSpace(target.StableId) ? device : target.StableId;
 
             if (!GetNumberOfPhysicalMonitorsFromHMONITOR(display.Handle, out var count))
             {
@@ -165,15 +188,27 @@ internal static class MonitorBrightnessNative
                 continue;
             }
 
-            // Acquisition success establishes handle validity. DXVA2 can return a
-            // usable physical handle with numeric value zero.
             try
             {
                 for (var i = 0; i < monitors.Length; i++)
                 {
-                    var id = $"{device}_{i + 1}";
-                    if ((monitorId == null || string.Equals(id, monitorId, StringComparison.OrdinalIgnoreCase)) &&
-                        visit(id, monitors[i]))
+                    var id = count == 1 && !string.IsNullOrWhiteSpace(target.StableId)
+                        ? target.StableId
+                        : $"{baseId}_{i + 1}";
+                    // Legacy compatibility: also accept displayN_M when resolving by monitorId.
+                    var legacyId = $"{device}_{i + 1}";
+                    if (monitorId != null
+                        && !string.Equals(id, monitorId, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(legacyId, monitorId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var description = !string.IsNullOrWhiteSpace(target.FriendlyName)
+                        ? target.FriendlyName!
+                        : (string.IsNullOrWhiteSpace(monitors[i].Description)
+                            ? legacyId
+                            : monitors[i].Description);
+                    var isInternal = target.IsInternal || (target.IsPrimary && string.IsNullOrWhiteSpace(target.StableId));
+                    if (visit(id, monitors[i], new VisitMeta(description, isInternal)))
                         return;
                 }
             }
@@ -191,9 +226,8 @@ internal static class MonitorBrightnessNative
     private static bool TryReadBrightness(PhysicalMonitor monitor, string id, out Range range) =>
         TryRead(monitor.Handle, id, true, out range) || TryRead(monitor.Handle, id, false, out range);
 
-    private static bool TryApply(IntPtr handle, string id, bool vcp, int percent, Range range, out int actual)
+    private static bool TryWrite(IntPtr handle, string id, bool vcp, int percent, Range range)
     {
-        actual = BrightnessMath.ToPercent(range.Current, range.Maximum);
         var target = BrightnessMath.ToNative(percent, range.Minimum, range.Maximum);
         if (range.Current == target)
             return true;
@@ -205,23 +239,7 @@ internal static class MonitorBrightnessNative
             return false;
         }
 
-        Range? lastRead = null;
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            Thread.Sleep(200);
-            if (!TryRead(handle, id, vcp, out var observed))
-                continue;
-
-            lastRead = observed;
-            if (observed.Current == target && observed.Maximum == range.Maximum)
-            {
-                actual = BrightnessMath.ToPercent(observed.Current, observed.Maximum);
-                return true;
-            }
-        }
-
-        Trace.TraceWarning($"Brightness {id}: {(vcp ? "VCP 0x10" : "DXVA2")} write of {target}/{range.Maximum} was not verified. Last read: {lastRead}.");
-        return false;
+        return true;
     }
 
     private static bool TryRead(IntPtr monitor, string id, bool vcp, out Range range)

@@ -11,8 +11,9 @@ public static class ReleaseInfo
 {
     // UPDATE THIS BEFORE EACH RELEASE. Use "None" when there are no breaking changes.
     public const string BreakingChanges =
-        "Monitor brightness is now one HA number entity per display (Display 1, Display 2, Built-in display). " +
-        "The single Monitor brightness entity was removed; update automations and dashboards that used it.";
+        "Monitor brightness is one HA number entity per display (Built-in display and named monitors). " +
+        "Entity ids now use a stable hardware key (not Windows DISPLAY numbers), so re-bind automations after upgrade. " +
+        "The old single Monitor brightness entity was removed.";
 
     public static bool HasBreakingChanges =>
         !string.IsNullOrWhiteSpace(BreakingChanges)

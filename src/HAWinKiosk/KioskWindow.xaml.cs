@@ -46,6 +46,7 @@ public partial class KioskWindow : Window, IKioskHostActions
     private string? _gestureDocumentScriptId;
     private bool _mainNavigationSucceeded = true;
     private readonly List<(string Id, SettingsSliderRow Row, int LoadedPercent)> _monitorBrightnessRows = [];
+    private int _brightnessSliderGen;
 
     public KioskWindow(bool showSettingsFirst = false, bool previewWebViewError = false)
     {
@@ -106,12 +107,20 @@ public partial class KioskWindow : Window, IKioskHostActions
         }
     }
 
-    private void ApplyDoNotDisturbIfEnabled()
+    private void ApplyDoNotDisturbIfEnabled(bool warnIfDegraded = false)
     {
         try
         {
             _dndManager ??= new DoNotDisturbManager();
             _dndManager.SetEnabled(_settings.Kiosk.DoNotDisturbEnabled);
+            if (warnIfDegraded
+                && _settings.Kiosk.DoNotDisturbEnabled
+                && !_dndManager.LastApplySucceeded
+                && !string.IsNullOrWhiteSpace(_dndManager.LastStatus))
+            {
+                System.Windows.MessageBox.Show(this, _dndManager.LastStatus, "Do Not Disturb",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         catch
         {
@@ -892,18 +901,29 @@ public partial class KioskWindow : Window, IKioskHostActions
 
     private void PopulateMonitorBrightnessSliders()
     {
+        _ = PopulateMonitorBrightnessSlidersAsync();
+    }
+
+    private async Task PopulateMonitorBrightnessSlidersAsync()
+    {
+        var gen = ++_brightnessSliderGen;
         MonitorBrightnessHost.Children.Clear();
         _monitorBrightnessRows.Clear();
+        MonitorBrightnessEmptyText.Visibility = Visibility.Collapsed;
 
         List<ScreenBrightnessCommand.MonitorInfo> monitors;
         try
         {
-            monitors = ScreenBrightnessCommand.ListMonitors();
+            monitors = await Task.Run(ScreenBrightnessCommand.ListMonitors).ConfigureAwait(true);
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Trace.TraceWarning($"Monitor brightness list failed: {ex.Message}");
             monitors = [];
         }
+
+        if (gen != _brightnessSliderGen)
+            return;
 
         var allowZero = AllowZeroBrightnessToggle.IsChecked == true;
         var min = allowZero ? 0 : 1;
@@ -1852,7 +1872,11 @@ public partial class KioskWindow : Window, IKioskHostActions
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
                     {
-                        applied.Add((change.Id, change.LoadedPercent, ex.Message));
+                        // Prefer hardware readback over reverting to the pre-Save slider value.
+                        var reading = ScreenBrightnessCommand.ListMonitors()
+                            .Find(m => string.Equals(m.Id, change.Id, StringComparison.OrdinalIgnoreCase));
+                        var fallback = reading.Id != null ? reading.Percent : change.LoadedPercent;
+                        applied.Add((change.Id, fallback, ex.Message));
                     }
                 }
 
@@ -1880,6 +1904,9 @@ public partial class KioskWindow : Window, IKioskHostActions
                 System.Windows.MessageBox.Show(this, string.Join(Environment.NewLine, errors), "Screen brightness",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+
+            if (_mqtt != null)
+                _ = _mqtt.RequestBrightnessStatePublishAsync();
         }
 
         ApplySettingsUiTheme();
@@ -1887,7 +1914,7 @@ public partial class KioskWindow : Window, IKioskHostActions
         SettingsManager.Save(_settings);
         PlaybackAudio.ApplyPersisted(_settings.AudioOutput);
         ApplyPageZoom(_settings.Kiosk.ZoomPercent);
-        ApplyDoNotDisturbIfEnabled();
+        ApplyDoNotDisturbIfEnabled(warnIfDegraded: true);
         AutoStartManager.SetEnabled(_settings.AutoStart.Enabled);
         ApplyLockdownMode();
         UpdateExitButtonVisibility();
