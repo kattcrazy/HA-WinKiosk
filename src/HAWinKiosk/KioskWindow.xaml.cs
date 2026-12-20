@@ -2212,11 +2212,14 @@ public partial class KioskWindow : Window, IKioskHostActions
             ApplyNativeTopmost(keepTopmost);
             ScheduleNativeTopmost(keepTopmost);
             HideTaskbar();
+            StartMenuGuard.SetEdgeGesturesDisabled(
+                new WindowInteropHelper(this).EnsureHandle(),
+                _settings.Kiosk.RestrictShortcutKeys);
             if (_settings.Kiosk.RestrictShortcutKeys)
                 InstallKeyboardHook();
             else
                 UninstallKeyboardHook();
-            if (_settings.Kiosk.AllowAppsOnTop)
+            if (_settings.Kiosk.AllowAppsOnTop || _settings.Kiosk.RestrictShortcutKeys)
                 InstallForegroundHook();
             else
                 UninstallForegroundHook();
@@ -2225,6 +2228,7 @@ public partial class KioskWindow : Window, IKioskHostActions
 
         UninstallKeyboardHook();
         UninstallForegroundHook();
+        StartMenuGuard.SetEdgeGesturesDisabled(new WindowInteropHelper(this).Handle, false);
         ShowTaskbar();
         WindowStyle = WindowStyle.SingleBorderWindow;
         ResizeMode = ResizeMode.CanResize;
@@ -2405,10 +2409,16 @@ public partial class KioskWindow : Window, IKioskHostActions
             var foreign = hwnd;
             _ = Dispatcher.BeginInvoke(() =>
             {
-                if (_isClosing) return;
-                if (!_settings.Kiosk.LockdownEnabled || !_settings.Kiosk.AllowAppsOnTop) return;
+                if (_isClosing || !_settings.Kiosk.LockdownEnabled) return;
                 if (IsHwndOursOrOwned(foreign)) return;
-                YieldZOrderToForeground(foreign);
+                if (_settings.Kiosk.RestrictShortcutKeys
+                    && StartMenuGuard.TryDismissIfStartMenu(
+                        foreign,
+                        new WindowInteropHelper(this).Handle,
+                        restoreForeground: !_settings.Kiosk.AllowAppsOnTop))
+                    return;
+                if (_settings.Kiosk.AllowAppsOnTop)
+                    YieldZOrderToForeground(foreign);
             }, DispatcherPriority.Input);
         }
         catch
@@ -2421,6 +2431,7 @@ public partial class KioskWindow : Window, IKioskHostActions
     {
         UninstallKeyboardHook();
         UninstallForegroundHook();
+        StartMenuGuard.SetEdgeGesturesDisabled(new WindowInteropHelper(this).Handle, false);
         ShowTaskbar();
     }
 
