@@ -10,6 +10,7 @@ namespace HAWinKiosk.Mqtt;
 internal static class DisplayTopology
 {
     private const uint EddGetDeviceInterfaceName = 0x00000001;
+    private const int DisplayDeviceActive = 0x1;
     private const int DisplayDevicePrimaryDevice = 0x4;
     private const int QdcOnlyActivePaths = 0x00000002;
     private const uint DisplayConfigDeviceInfoGetTargetName = 2;
@@ -140,6 +141,7 @@ internal static class DisplayTopology
     internal static Dictionary<string, TargetInfo> Snapshot()
     {
         var byGdi = new Dictionary<string, TargetInfo>(StringComparer.OrdinalIgnoreCase);
+        var activeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var internalPaths = LoadInternalDevicePaths();
 
         for (uint adapter = 0; ; adapter++)
@@ -156,9 +158,16 @@ internal static class DisplayTopology
                 if (string.IsNullOrWhiteSpace(monitor.DeviceName))
                     continue;
 
-                var gdiKey = NormalizeGdiKey(monitor.DeviceName);
-                var isPrimary = (monitor.StateFlags & DisplayDevicePrimaryDevice) != 0
-                    || (adapterDev.StateFlags & DisplayDevicePrimaryDevice) != 0;
+                // Callers look up by adapter (display1), not monitor (display1\monitor0).
+                // Prefer the first active monitor on each adapter.
+                var gdiKey = NormalizeGdiKey(adapterDev.DeviceName);
+                var isActive = (monitor.StateFlags & DisplayDeviceActive) != 0;
+                if (byGdi.ContainsKey(gdiKey) && (!isActive || activeKeys.Contains(gdiKey)))
+                    continue;
+                if (isActive)
+                    activeKeys.Add(gdiKey);
+
+                var isPrimary = (adapterDev.StateFlags & DisplayDevicePrimaryDevice) != 0;
                 var deviceId = monitor.DeviceID ?? "";
                 var isInternal = internalPaths.Any(p =>
                     !string.IsNullOrEmpty(p) &&

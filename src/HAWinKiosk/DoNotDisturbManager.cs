@@ -5,11 +5,9 @@ namespace HAWinKiosk;
 
 /// <summary>
 /// Enables a "Do Not Disturb" style mode by suppressing toast notifications and
-/// turning on quiet hours / focus assist when those keys still work.
+/// turning on quiet hours for the current user profile.
 ///
-/// Toast NOC_* keys are the primary, verifiable path. Quiet Hours registry is best-effort
-/// (Windows Focus Assist / Do Not Disturb has churned). Callers should check
-/// <see cref="LastApplySucceeded"/> after enabling.
+/// We store previous registry values and restore them when disabling/unloading.
 /// </summary>
 public sealed class DoNotDisturbManager
 {
@@ -26,36 +24,13 @@ public sealed class DoNotDisturbManager
     private int? _prevEntryTime;
     private int? _prevExitTime;
 
-    /// <summary>True when toast suppression read back as disabled after enable.</summary>
-    public bool LastApplySucceeded { get; private set; } = true;
-
-    /// <summary>Human-readable status after the last <see cref="SetEnabled"/> call.</summary>
-    public string? LastStatus { get; private set; }
-
     public void SetEnabled(bool enabled)
     {
-        LastStatus = null;
-        LastApplySucceeded = true;
-
         if (enabled)
         {
             if (_applied) return;
             CapturePreviousValues();
             ApplyNow();
-            LastApplySucceeded = VerifyToastsSuppressed();
-            if (!LastApplySucceeded)
-            {
-                LastStatus =
-                    "Do Not Disturb could not verify toast suppression on this Windows build. " +
-                    "Quiet Hours / Focus Assist was applied best-effort; notifications may still appear.";
-            }
-            else if (!VerifyQuietHoursEnabled())
-            {
-                LastStatus =
-                    "Toasts are suppressed, but Quiet Hours / Focus Assist keys were not confirmed. " +
-                    "That is normal on some Windows 11 builds.";
-            }
-
             _applied = true;
             return;
         }
@@ -63,8 +38,6 @@ public sealed class DoNotDisturbManager
         if (!_applied) return;
         RestorePreviousValues();
         _applied = false;
-        LastApplySucceeded = true;
-        LastStatus = null;
     }
 
     private void CapturePreviousValues()
@@ -89,7 +62,7 @@ public sealed class DoNotDisturbManager
 
     private void ApplyNow()
     {
-        // Primary, still widely respected for kiosk toast spam.
+        // Suppress toast notifications (broadest approach for kiosk interstitials).
         using (var settingsKey = Registry.CurrentUser.CreateSubKey(NotificationsSettingsPath))
         {
             settingsKey.SetValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED", 0, RegistryValueKind.DWord);
@@ -98,45 +71,12 @@ public sealed class DoNotDisturbManager
             settingsKey.SetValue("NOC_GLOBAL_SETTING_ALLOW_CRITICAL_TOASTS_ABOVE_LOCK", 0, RegistryValueKind.DWord);
         }
 
-        // Legacy Quiet Hours (best-effort; Win11 Focus Assist may ignore these).
-        try
+        // Enable quiet hours for (nearly) the whole day.
+        using (var quietKey = Registry.CurrentUser.CreateSubKey(QuietHoursPath))
         {
-            using var quietKey = Registry.CurrentUser.CreateSubKey(QuietHoursPath);
             quietKey.SetValue("EnableQuietHours", 1, RegistryValueKind.DWord);
-            quietKey.SetValue("EntryTime", 0, RegistryValueKind.DWord);
-            quietKey.SetValue("ExitTime", 1439, RegistryValueKind.DWord);
-        }
-        catch
-        {
-            // Best-effort.
-        }
-    }
-
-    private static bool VerifyToastsSuppressed()
-    {
-        try
-        {
-            using var settingsKey = Registry.CurrentUser.OpenSubKey(NotificationsSettingsPath, writable: false);
-            var value = settingsKey == null ? null : ReadDword(settingsKey, "NOC_GLOBAL_SETTING_TOASTS_ENABLED");
-            return value == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool VerifyQuietHoursEnabled()
-    {
-        try
-        {
-            using var quietKey = Registry.CurrentUser.OpenSubKey(QuietHoursPath, writable: false);
-            var value = quietKey == null ? null : ReadDword(quietKey, "EnableQuietHours");
-            return value == 1;
-        }
-        catch
-        {
-            return false;
+            quietKey.SetValue("EntryTime", 0, RegistryValueKind.DWord);    // minutes after midnight
+            quietKey.SetValue("ExitTime", 1439, RegistryValueKind.DWord);   // minutes after midnight
         }
     }
 
@@ -194,3 +134,4 @@ public sealed class DoNotDisturbManager
         }
     }
 }
+

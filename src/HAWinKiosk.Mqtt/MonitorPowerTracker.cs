@@ -8,7 +8,16 @@ public static class MonitorPowerTracker
 {
     private static bool _on = true;
 
-    public static void SetOn(bool on) => _on = on;
+    /// <summary>Raised when the display goes from off to on.</summary>
+    public static event Action? TurnedOn;
+
+    public static void SetOn(bool on)
+    {
+        var wasOn = _on;
+        _on = on;
+        if (on && !wasOn)
+            TurnedOn?.Invoke();
+    }
 
     public static string GetState() => _on ? "on" : "off";
 }

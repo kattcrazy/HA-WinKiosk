@@ -107,20 +107,12 @@ public partial class KioskWindow : Window, IKioskHostActions
         }
     }
 
-    private void ApplyDoNotDisturbIfEnabled(bool warnIfDegraded = false)
+    private void ApplyDoNotDisturbIfEnabled()
     {
         try
         {
             _dndManager ??= new DoNotDisturbManager();
             _dndManager.SetEnabled(_settings.Kiosk.DoNotDisturbEnabled);
-            if (warnIfDegraded
-                && _settings.Kiosk.DoNotDisturbEnabled
-                && !_dndManager.LastApplySucceeded
-                && !string.IsNullOrWhiteSpace(_dndManager.LastStatus))
-            {
-                System.Windows.MessageBox.Show(this, _dndManager.LastStatus, "Do Not Disturb",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
         }
         catch
         {
@@ -1849,6 +1841,21 @@ public partial class KioskWindow : Window, IKioskHostActions
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!SaveButton.IsEnabled)
+            return;
+        SaveButton.IsEnabled = false;
+        try
+        {
+            await SaveSettingsAsync();
+        }
+        finally
+        {
+            SaveButton.IsEnabled = true;
+        }
+    }
+
+    private async Task SaveSettingsAsync()
+    {
         ApplyFormToSettings();
 
         var brightnessChanges = _monitorBrightnessRows
@@ -1914,7 +1921,7 @@ public partial class KioskWindow : Window, IKioskHostActions
         SettingsManager.Save(_settings);
         PlaybackAudio.ApplyPersisted(_settings.AudioOutput);
         ApplyPageZoom(_settings.Kiosk.ZoomPercent);
-        ApplyDoNotDisturbIfEnabled(warnIfDegraded: true);
+        ApplyDoNotDisturbIfEnabled();
         AutoStartManager.SetEnabled(_settings.AutoStart.Enabled);
         ApplyLockdownMode();
         UpdateExitButtonVisibility();
@@ -2635,6 +2642,33 @@ public partial class KioskWindow : Window, IKioskHostActions
                 ApplySettingsUiTheme();
             ApplyPageZoom();
             await ReinjectScriptAsync();
+        });
+    }
+
+    void IKioskHostActions.NotifyBrightnessChangedFromMqtt(string monitorId, int percent)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            for (var i = 0; i < _monitorBrightnessRows.Count; i++)
+            {
+                var (id, row, loaded) = _monitorBrightnessRows[i];
+                if (!string.Equals(id, monitorId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                // Keep an unsaved slider edit; Save compares against the new hardware value.
+                if ((int)Math.Round(row.Value) == loaded)
+                {
+                    var shown = Math.Clamp(percent, (int)row.Minimum, 100);
+                    row.Value = shown;
+                    _monitorBrightnessRows[i] = (id, row, shown);
+                }
+                else
+                {
+                    _monitorBrightnessRows[i] = (id, row, percent);
+                }
+
+                return;
+            }
         });
     }
 

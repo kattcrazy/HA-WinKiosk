@@ -44,10 +44,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
           }
 
-      - name: Setup .NET 8 SDK
+      - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Install Inno Setup
         shell: powershell

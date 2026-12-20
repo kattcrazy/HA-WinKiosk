@@ -5,8 +5,8 @@
     <!-- Default to DLL output for Google Drive reliability. Set /p:BundleAsExe=true when ready to ship an .exe. -->
     <UseAppHost Condition="'$(BundleAsExe)' == 'true'">true</UseAppHost>
     <UseAppHost Condition="'$(BundleAsExe)' != 'true'">false</UseAppHost>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
-    <Version>3.30.2</Version>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Version>3.31.5</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>

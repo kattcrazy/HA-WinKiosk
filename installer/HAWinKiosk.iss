@@ -2,7 +2,7 @@
 #define MyAppPublisher "HA WinKiosk"
 #define MyAppURL "https://github.com/kattcrazy/HA-WinKiosk"
 #define MyAppExeName "HAWinKiosk.exe"
-#define MyAppVersion "3.30.2"
+#define MyAppVersion "3.31.5"
 
 [Setup]
 AppId={{7E91D8B9-4E5A-4B6B-B3A6-4F89B7A5E2F2}
@@ -35,7 +35,7 @@ Name: "desktopicon"; Description: "Create a desktop icon"; GroupDescription: "Ad
 
 [Files]
 #ifndef PublishDir
-#define PublishDir "..\src\HAWinKiosk\bin\Release\net8.0-windows10.0.19041.0\win-x64\publish"
+#define PublishDir "..\src\HAWinKiosk\bin\Release\net10.0-windows10.0.19041.0\win-x64\publish"
 #endif
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

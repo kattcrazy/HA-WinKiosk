@@ -12,7 +12,7 @@ if ([string]::IsNullOrWhiteSpace($SourceRoot)) {
 }
 
 $buildProject = Join-Path $BuildRoot "src\HAWinKiosk\HAWinKiosk.csproj"
-$tfm = "net8.0-windows10.0.19041.0"
+$tfm = "net10.0-windows10.0.19041.0"
 $buildPublishDir = Join-Path $BuildRoot "src\HAWinKiosk\bin\Release\$tfm\win-x64\publish"
 $sourcePublishDir = Join-Path $SourceRoot "src\HAWinKiosk\bin\Release\$tfm\win-x64\publish"
 # Camera capture (MSMF/OpenCV) fails when the EXE is launched from a Google Drive path.

@@ -207,8 +207,13 @@ public static class ScreenBrightnessCommand
                     parameters["Brightness"] = target.Value;
                     using var result = mo.InvokeMethod("WmiSetBrightness", parameters, null);
                     var status = result?["ReturnValue"];
-                    if (!Equals(status, 0u))
+                    var ok = status is 0 or 0u;
+                    if (!ok)
+                    {
                         Trace.TraceWarning($"Brightness WMI write for {panel.InstanceName} returned {status ?? "no status"}.");
+                        return false;
+                    }
+
                     return true;
                 }
             }
