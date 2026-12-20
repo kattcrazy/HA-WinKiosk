@@ -74,6 +74,7 @@ public partial class KioskWindow : Window, IKioskHostActions
     {
         // Always restore first so a previous force-kill cannot leave the shell hidden.
         RestoreTaskbar();
+        StartMenuGuard.RestoreEdgeGestures();
         _settings = SettingsManager.Load();
         if (_previewWebViewError)
             ApplyKioskBounds(forceTopmost: true);
@@ -2212,23 +2213,18 @@ public partial class KioskWindow : Window, IKioskHostActions
             ApplyNativeTopmost(keepTopmost);
             ScheduleNativeTopmost(keepTopmost);
             HideTaskbar();
-            StartMenuGuard.SetEdgeGesturesDisabled(
-                new WindowInteropHelper(this).EnsureHandle(),
-                _settings.Kiosk.RestrictShortcutKeys);
+            SyncEdgeGesturesForCurrentHwnd();
             if (_settings.Kiosk.RestrictShortcutKeys)
                 InstallKeyboardHook();
             else
                 UninstallKeyboardHook();
-            if (_settings.Kiosk.AllowAppsOnTop || _settings.Kiosk.RestrictShortcutKeys)
-                InstallForegroundHook();
-            else
-                UninstallForegroundHook();
+            InstallForegroundHook();
             return;
         }
 
         UninstallKeyboardHook();
         UninstallForegroundHook();
-        StartMenuGuard.SetEdgeGesturesDisabled(new WindowInteropHelper(this).Handle, false);
+        StartMenuGuard.RestoreEdgeGestures();
         ShowTaskbar();
         WindowStyle = WindowStyle.SingleBorderWindow;
         ResizeMode = ResizeMode.CanResize;
@@ -2239,8 +2235,27 @@ public partial class KioskWindow : Window, IKioskHostActions
 
     private void ScheduleNativeTopmost(bool topmost)
     {
-        _ = Dispatcher.BeginInvoke(new Action(() => ApplyNativeTopmost(topmost)), DispatcherPriority.Loaded);
-        _ = Dispatcher.BeginInvoke(new Action(() => ApplyNativeTopmost(topmost)), DispatcherPriority.ApplicationIdle);
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            ApplyNativeTopmost(topmost);
+            SyncEdgeGesturesForCurrentHwnd();
+        }), DispatcherPriority.Loaded);
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            ApplyNativeTopmost(topmost);
+            SyncEdgeGesturesForCurrentHwnd();
+        }), DispatcherPriority.ApplicationIdle);
+    }
+
+    private void SyncEdgeGesturesForCurrentHwnd()
+    {
+        if (_isClosing || !_settings.Kiosk.LockdownEnabled)
+        {
+            StartMenuGuard.RestoreEdgeGestures();
+            return;
+        }
+
+        StartMenuGuard.SetEdgeGesturesDisabled(new WindowInteropHelper(this).EnsureHandle(), true);
     }
 
     private void ApplyNativeTopmost(bool topmost)
@@ -2411,12 +2426,13 @@ public partial class KioskWindow : Window, IKioskHostActions
             {
                 if (_isClosing || !_settings.Kiosk.LockdownEnabled) return;
                 if (IsHwndOursOrOwned(foreign)) return;
-                if (_settings.Kiosk.RestrictShortcutKeys
-                    && StartMenuGuard.TryDismissIfStartMenu(
-                        foreign,
-                        new WindowInteropHelper(this).Handle,
-                        restoreForeground: !_settings.Kiosk.AllowAppsOnTop))
+                if (!_settings.Kiosk.AllowAppsOnTop
+                    && StartMenuGuard.TryDismissIfStartMenu(foreign))
+                {
+                    if (!StartMenuGuard.IsStartMenuStillForeground())
+                        RestoreFocusAfterStartDismiss();
                     return;
+                }
                 if (_settings.Kiosk.AllowAppsOnTop)
                     YieldZOrderToForeground(foreign);
             }, DispatcherPriority.Input);
@@ -2427,11 +2443,47 @@ public partial class KioskWindow : Window, IKioskHostActions
         }
     }
 
+    private void RestoreFocusAfterStartDismiss()
+    {
+        try
+        {
+            Window? target = null;
+            foreach (Window owned in OwnedWindows)
+            {
+                if (!owned.IsVisible) continue;
+                if (owned is PinEntryWindow || owned.IsActive)
+                {
+                    target = owned;
+                    break;
+                }
+                target ??= owned;
+            }
+
+            if (target != null)
+            {
+                target.Activate();
+                var ownedHwnd = new WindowInteropHelper(target).Handle;
+                StartMenuGuard.ForceForeground(ownedHwnd);
+                return;
+            }
+
+            Activate();
+            var hwnd = new WindowInteropHelper(this).Handle;
+            StartMenuGuard.ForceForeground(hwnd);
+            if (ShouldForceTopmost())
+                ApplyNativeTopmost(true);
+        }
+        catch
+        {
+            // Best-effort focus restore after Start/Search dismiss.
+        }
+    }
+
     private void DisableKioskLockdown()
     {
         UninstallKeyboardHook();
         UninstallForegroundHook();
-        StartMenuGuard.SetEdgeGesturesDisabled(new WindowInteropHelper(this).Handle, false);
+        StartMenuGuard.RestoreEdgeGestures();
         ShowTaskbar();
     }
 

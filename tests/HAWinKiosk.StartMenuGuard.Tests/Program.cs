@@ -16,14 +16,18 @@ Equal(true, StartMenuGuard.IsStartMenuWindow("SearchApp"), "Win10 SearchApp");
 Equal(true, StartMenuGuard.IsStartMenuWindow("SearchUI"), "Legacy SearchUI");
 Equal(true, StartMenuGuard.IsStartMenuWindow("ShellExperienceHost", "Start"), "Legacy ShellExperienceHost Start");
 Equal(true, StartMenuGuard.IsStartMenuWindow("ShellExperienceHost", " start "), "Legacy ShellExperienceHost trimmed");
+Equal(true, StartMenuGuard.IsStartMenuWindow("StartMenuExperienceHost", null, "Windows.UI.Core.CoreWindow"), "Start host CoreWindow class");
+Equal(true, StartMenuGuard.IsStartMenuWindow("ShellExperienceHost", "Start", "Windows.UI.Core.CoreWindow"), "Legacy Start CoreWindow");
 Equal(false, StartMenuGuard.IsStartMenuWindow("ShellExperienceHost", "Volume"), "Ignore non-Start ShellExperienceHost flyout");
+Equal(false, StartMenuGuard.IsStartMenuWindow("ShellExperienceHost", "Volume", "Windows.UI.Core.CoreWindow"), "Ignore Volume CoreWindow");
 Equal(false, StartMenuGuard.IsStartMenuWindow("ShellExperienceHost"), "Ignore untitled ShellExperienceHost");
 Equal(false, StartMenuGuard.IsStartMenuWindow("explorer"), "Ignore explorer");
 Equal(false, StartMenuGuard.IsStartMenuWindow("notepad", "Start"), "Ignore unrelated app titled Start");
 Equal(false, StartMenuGuard.IsStartMenuWindow(null), "Ignore null process");
 Equal(false, StartMenuGuard.IsStartMenuWindow("   "), "Ignore blank process");
 Equal(false, StartMenuGuard.SetEdgeGesturesDisabled(nint.Zero, true), "Zero HWND rejected for edge gestures");
-Equal(false, StartMenuGuard.TryDismissIfStartMenu(nint.Zero, nint.Zero, true), "Zero HWND rejected for dismiss");
+Equal(false, StartMenuGuard.TryDismissIfStartMenu(nint.Zero), "Zero HWND rejected for dismiss");
+StartMenuGuard.RestoreEdgeGestures();
 
 var hwnd = Native.CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, nint.Zero, nint.Zero, nint.Zero, nint.Zero);
 if (hwnd == nint.Zero) throw new Exception("CreateWindowEx failed");
@@ -31,9 +35,12 @@ try
 {
     Equal(true, StartMenuGuard.SetEdgeGesturesDisabled(hwnd, true), "Disable edge gestures on real HWND");
     Equal("-1", Native.ReadEdgeGestureValue(hwnd), "Property store readback is enabled");
+    StartMenuGuard.RestoreEdgeGestures();
+    Equal("0", Native.ReadEdgeGestureValue(hwnd), "RestoreEdgeGestures re-enables the tracked HWND");
+    Equal(true, StartMenuGuard.SetEdgeGesturesDisabled(hwnd, true), "Disable edge gestures again");
     Equal(true, StartMenuGuard.SetEdgeGesturesDisabled(hwnd, false), "Re-enable edge gestures on real HWND");
     Equal("0", Native.ReadEdgeGestureValue(hwnd), "Property store readback is disabled");
-    Equal(false, StartMenuGuard.TryDismissIfStartMenu(hwnd, nint.Zero, true), "Own window is never dismissed");
+    Equal(false, StartMenuGuard.TryDismissIfStartMenu(hwnd), "Own window is never dismissed");
 }
 finally { _ = Native.DestroyWindow(hwnd); }
 

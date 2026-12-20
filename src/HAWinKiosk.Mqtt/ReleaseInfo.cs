@@ -10,10 +10,7 @@ namespace HAWinKiosk.Mqtt;
 public static class ReleaseInfo
 {
     // UPDATE THIS BEFORE EACH RELEASE. Use "None" when there are no breaking changes.
-    public const string BreakingChanges =
-        "Monitor brightness used to be a single entity no matter how many screens or displays. " +
-        "Now there is a entity for each display, labelled via hardware key. " +
-        "The old single Monitor brightness entity has been removed, so please check your automations and update any uses.";
+    public const string BreakingChanges = "None";
 
     public static bool HasBreakingChanges =>
         !string.IsNullOrWhiteSpace(BreakingChanges)

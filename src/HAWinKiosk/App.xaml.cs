@@ -12,10 +12,10 @@ public partial class App : System.Windows.Application
     private void Application_Startup(object sender, StartupEventArgs e)
     {
         // Recover if a previous crash/kill left the taskbar hidden.
-        KioskWindow.RestoreTaskbar();
-        DispatcherUnhandledException += (_, _) => KioskWindow.RestoreTaskbar();
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => KioskWindow.RestoreTaskbar();
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => KioskWindow.RestoreTaskbar();
+        RestoreShellState();
+        DispatcherUnhandledException += (_, _) => RestoreShellState();
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => RestoreShellState();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => RestoreShellState();
 
         _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
@@ -40,9 +40,15 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        KioskWindow.RestoreTaskbar();
+        RestoreShellState();
         _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
+    }
+
+    private static void RestoreShellState()
+    {
+        KioskWindow.RestoreTaskbar();
+        StartMenuGuard.RestoreEdgeGestures();
     }
 }

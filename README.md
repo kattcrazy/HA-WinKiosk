@@ -29,7 +29,7 @@ Windows webpage kiosk designed for integration with Home Assistant. Prevents acc
 - WebView pinch zoom and Ctrl+wheel zoom are blocked. Page zoom is set from Settings or the Home Assistant number entity.
 - WebView back/forward swipe navigation is blocked.
 - Kiosk window keeps itself topmost and fullscreen, hides the Windows taskbar while running, and restores the taskbar when the app exits.
-- Windows key, context-menu key, Alt+F4, Alt+Tab, F11, F12, Ctrl+Esc, and Ctrl+Shift+Esc are intercepted while the kiosk is running. Touch edge swipes are disabled while fullscreen in lockdown mode, and if the Start menu or Search flyout still gains focus (for example via a hardware Windows button) it is automatically dismissed while shortcut restriction is enabled.
+- Windows key, context-menu key, Alt+F4, Alt+Tab, F11, F12, Ctrl+Esc, and Ctrl+Shift+Esc are intercepted while shortcut restriction is enabled. In lockdown, touch edge swipes are disabled, and if the Start menu or Search flyout still gains focus (for example via a hardware Windows button) it is dismissed unless Allow apps on top is on.
 
 <img width="1250" height="703" alt="image (21)" src="https://github.com/user-attachments/assets/76113480-37a0-43c6-8385-49aeda76daed" />
 
