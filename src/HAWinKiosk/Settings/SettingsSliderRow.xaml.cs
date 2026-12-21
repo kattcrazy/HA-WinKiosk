@@ -47,6 +47,8 @@ public partial class SettingsSliderRow : System.Windows.Controls.UserControl
     public SettingsSliderRow()
     {
         InitializeComponent();
+        ValueSlider.Minimum = Minimum;
+        ValueSlider.Maximum = Maximum;
         ValueSlider.ValueChanged += (_, e) =>
         {
             SetCurrentValue(ValueProperty, e.NewValue);
